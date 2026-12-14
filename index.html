@@ -1,0 +1,160 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>年齡結構 SEIR 模型 Age-Structured SEIR</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#12101e;color:#eceaf4}
+header{padding:20px 16px 8px;max-width:1100px;margin:auto}h1{margin:0;font-size:clamp(22px,5vw,36px)}h1 span{color:#c4b5fd;font-size:.55em;display:block;letter-spacing:.08em}
+.sub{color:#b3aec6;line-height:1.6}
+main{max-width:1100px;margin:auto;padding:12px 16px 30px;display:grid;grid-template-columns:320px 1fr;gap:16px}@media(max-width:760px){main{grid-template-columns:1fr}}
+.card{background:#1d1a30;border:1px solid #37315a;border-radius:14px;padding:16px}label{display:block;margin:13px 0 4px;color:#d6d1ea;font-size:14px}
+input[type=range],select{width:100%}select{background:#12101e;color:#fff;padding:9px;border-radius:8px;border:1px solid #4a4380}
+canvas{width:100%;height:auto;background:#0c0a18;border-radius:10px}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:12px}
+.stat{background:#141126;border-radius:10px;padding:10px}.stat b{display:block;font-size:19px;color:#c4b5fd}.stat span{font-size:12px;color:#a49ec2}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}th,td{padding:7px 5px;border-bottom:1px solid #37315a;text-align:right}th:first-child,td:first-child{text-align:left}
+footer{max-width:1100px;margin:auto;padding:18px 16px 34px;color:#9892b5;font-size:13px;line-height:1.7}.note{font-size:13px;color:#b3aec6;line-height:1.65}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 4px 0 10px}.legend{font-size:13px}
+</style></head><body>
+<header><h1>年齡結構 SEIR 模型<span>AGE-STRUCTURED SEIR · 示意參數 · 教學模型</span></h1>
+<p class="sub">以接觸矩陣耦合 4 個年齡層的 SEIR 方程（RK4 積分 16 維 ODE），R<sub>0</sub> 由次世代矩陣的支配特徵值（冪迭代）計算，模擬停課、居家辦公、口罩與疫苗接種的介入效果。</p></header>
+<main>
+<section class="card"><h2>參數與介入</h2>
+<label>接觸矩陣情境</label><select id="preset"><option value="school">學校主導（學童接觸密集）</option><option value="work">職場主導（青壯年接觸密集）</option><option value="uniform">均勻混合（對照）</option></select>
+<label>傳播率 β（每次接觸）：<b id="betav"></b></label><input type="range" id="beta" min="0.01" max="0.12" step="0.005" value="0.045">
+<label>潛伏期（天）：<b id="latv"></b></label><input type="range" id="lat" min="1" max="10" step="0.5" value="3">
+<label>傳染期（天）：<b id="infv"></b></label><input type="range" id="inf" min="2" max="14" step="0.5" value="5">
+<label>停課強度（削減學童接觸 %）：<b id="schoolv"></b></label><input type="range" id="school" min="0" max="90" step="5" value="0">
+<label>居家辦公（削減職場接觸 %）：<b id="wfhv"></b></label><input type="range" id="wfh" min="0" max="90" step="5" value="0">
+<label>口罩／衛生（全面削減 β %）：<b id="maskv"></b></label><input type="range" id="mask" min="0" max="80" step="5" value="0">
+<label>疫苗覆蓋（全齡，初始免疫 %）：<b id="vaxv"></b></label><input type="range" id="vax" min="0" max="90" step="5" value="0">
+<label>長者優先接種（65+ 額外 %）：<b id="vaxOldv"></b></label><input type="range" id="vaxOld" min="0" max="90" step="5" value="0">
+<p class="note">年齡層：0–17、18–39、40–64、65+（人口 22／32／30／16 萬，示意）。λ<sub>i</sub>=βΣ<sub>j</sub>C<sub>ij</sub>I<sub>j</sub>/N<sub>j</sub>。停課只削減涉及學童的接觸、居家辦公只削減青壯年彼此與其對外接觸——介入的「瞄準」效果正是年齡結構模型的價值。</p>
+</section>
+<section class="card"><canvas id="cv" width="720" height="440"></canvas>
+<p class="legend" id="legend"></p>
+<div class="stats">
+<div class="stat"><span>R0（無介入）</span><b id="sR0">–</b></div>
+<div class="stat"><span>Re（介入後）</span><b id="sRe">–</b></div>
+<div class="stat"><span>總感染率（180 天）</span><b id="sAttack">–</b></div>
+<div class="stat"><span>總盛行率峰值</span><b id="sPeak">–</b></div>
+<div class="stat"><span>峰值日</span><b id="sPeakDay">–</b></div>
+<div class="stat"><span>65+ 感染率</span><b id="sOld">–</b></div>
+</div><div id="tbl"></div><p class="note" id="interp"></p></section>
+</main>
+<footer>免責聲明：本網站為非營利教育用途之示意／教學模型，接觸矩陣與人口皆為示意虛構，非流行病學預測、非公共衛生建議。真實模型需以調查接觸矩陣、年齡別易感性與行為回饋校準。</footer>
+<script>
+"use strict";
+var GROUPS=["0–17 歲","18–39 歲","40–64 歲","65+ 歲"];
+var POP=[220000,320000,300000,160000];
+var COLORS=["#fbbf24","#38bdf8","#a78bfa","#fb7185"];
+var MATRICES={
+ school:[[12,2,2,0.5],[2,7,3,0.8],[2,3,5,1.2],[0.5,0.8,1.2,2.5]],
+ work:[[6,3,2,0.5],[3,11,4,0.8],[2,4,7,1.2],[0.5,0.8,1.2,2.5]],
+ uniform:[[5,5,5,5],[5,5,5,5],[5,5,5,5],[5,5,5,5]]
+};
+// intervention: school closure scales contacts involving group0; WFH scales contacts involving groups1-2 among themselves/work-age
+function contactMatrix(preset,school,wfh){
+ var base=MATRICES[preset],C=[];
+ for(var i=0;i<4;i++){C.push([]);for(var j=0;j<4;j++){
+  var f=1;
+  if(i===0||j===0)f*=1-school;
+  else if(i<=2&&j<=2)f*=1-wfh;
+  C[i].push(base[i][j]*f);
+ }}
+ return C;
+}
+function nextGenMatrix(C,beta,gamma,susFrac){
+ // K_ij = beta*C_ij*(S_i/N_j)/gamma ; S_i = susFrac_i*N_i
+ var K=[];for(var i=0;i<4;i++){K.push([]);for(var j=0;j<4;j++)
+  K[i].push(beta*C[i][j]*(susFrac[i]*POP[i]/POP[j])/gamma);}
+ return K;
+}
+function dominantEigen(K){ // power iteration
+ var v=[1,1,1,1],lam=0;
+ for(var it=0;it<500;it++){
+  var w=[0,0,0,0];for(var i=0;i<4;i++)for(var j=0;j<4;j++)w[i]+=K[i][j]*v[j];
+  var norm=Math.sqrt(w.reduce(function(s,x){return s+x*x},0));
+  if(norm===0)return 0;
+  var nv=w.map(function(x){return x/norm});
+  var diff=Math.max.apply(null,nv.map(function(x,i){return Math.abs(x-v[i])}));
+  v=nv;lam=norm; // since v was unit after first iter approx; refine Rayleigh below
+  if(diff<1e-12&&it>2)break;
+ }
+ var Kv=[0,0,0,0];for(var a=0;a<4;a++)for(var b=0;b<4;b++)Kv[a]+=K[a][b]*v[b];
+ var num=0,den=0;for(var c=0;c<4;c++){num+=v[c]*Kv[c];den+=v[c]*v[c]}
+ return num/den;
+}
+function computeR0(preset,beta,gamma,school,wfh,susFrac){
+ return dominantEigen(nextGenMatrix(contactMatrix(preset,school||0,wfh||0),beta,gamma,susFrac||[1,1,1,1]));
+}
+function simulate(p){
+ var C=contactMatrix(p.preset,p.school,p.wfh),beta=p.beta*(1-p.mask),sigma=1/p.lat,gamma=1/p.inf;
+ var sus=[0,1,2,3].map(function(i){return Math.max(0,1-p.vax-(i===3?p.vaxOld:0))});
+ // state per group [S,E,I,R]
+ var y=[],initR=[];for(var i=0;i<4;i++){var I0=i===1?50:5;initR.push(POP[i]*(1-sus[i]));y.push(POP[i]*sus[i]-I0,0,I0,POP[i]*(1-sus[i]))}
+ function deriv(y){
+  var d=new Array(16).fill(0);
+  for(var i=0;i<4;i++){
+   var lam=0;for(var j=0;j<4;j++)lam+=C[i][j]*y[j*4+2]/POP[j];
+   lam*=beta;var S=y[i*4],E=y[i*4+1],I=y[i*4+2];
+   d[i*4]=-lam*S;d[i*4+1]=lam*S-sigma*E;d[i*4+2]=sigma*E-gamma*I;d[i*4+3]=gamma*I;
+  }return d;
+ }
+ var dt=0.25,days=p.days||180,rows=[];
+ function record(t){var row={t:t,prev:[],attack:[],totalPrev:0};
+  for(var i=0;i<4;i++){row.prev.push(y[i*4+2]/POP[i]);row.attack.push((y[i*4+1]+y[i*4+2]+y[i*4+3]-initR[i])/POP[i]);row.totalPrev+=y[i*4+2]}
+  row.totalPrev/=POP.reduce(function(a,b){return a+b},0);rows.push(row);}
+ record(0);
+ for(var step=1;step<=days/dt;step++){
+  var k1=deriv(y),y2=y.map(function(v,i){return v+dt/2*k1[i]}),k2=deriv(y2),
+      y3=y.map(function(v,i){return v+dt/2*k2[i]}),k3=deriv(y3),
+      y4=y.map(function(v,i){return v+dt*k3[i]}),k4=deriv(y4);
+  y=y.map(function(v,i){return Math.max(0,v+dt/6*(k1[i]+2*k2[i]+2*k3[i]+k4[i]))});
+  if(step%4===0)record(step*dt);
+ }
+ var peak=0,peakDay=0;rows.forEach(function(r){if(r.totalPrev>peak){peak=r.totalPrev;peakDay=r.t}});
+ var last=rows[rows.length-1];
+ var totalAttack=last.attack.reduce(function(s,a,i){return s+a*POP[i]},0)/POP.reduce(function(a,b){return a+b},0);
+ return{rows:rows,peak:peak,peakDay:peakDay,attack:last.attack,totalAttack:totalAttack,
+  R0:computeR0(p.preset,p.beta,gamma,0,0,[1,1,1,1]),
+  Re:dominantEigen(nextGenMatrix(C,beta,gamma,sus)),susFrac:sus,finalState:y.slice()};
+}
+var state={params:null,result:null};
+function $(id){return document.getElementById(id)}
+function readParams(){return{preset:$("preset").value,beta:+$("beta").value,lat:+$("lat").value,inf:+$("inf").value,
+ school:+$("school").value/100,wfh:+$("wfh").value/100,mask:+$("mask").value/100,vax:+$("vax").value/100,vaxOld:+$("vaxOld").value/100}}
+function pct(x){return (x*100).toFixed(1)+"%"}
+function run(){
+ var p=readParams();state.params=p;
+ $("betav").textContent=p.beta;$("latv").textContent=p.lat;$("infv").textContent=p.inf;
+ $("schoolv").textContent=Math.round(p.school*100);$("wfhv").textContent=Math.round(p.wfh*100);
+ $("maskv").textContent=Math.round(p.mask*100);$("vaxv").textContent=Math.round(p.vax*100);$("vaxOldv").textContent=Math.round(p.vaxOld*100);
+ var r=simulate(p);state.result=r;
+ $("sR0").textContent=r.R0.toFixed(2);$("sRe").textContent=r.Re.toFixed(2);
+ $("sAttack").textContent=pct(r.totalAttack);$("sPeak").textContent=pct(r.peak);
+ $("sPeakDay").textContent="第 "+r.peakDay+" 天";$("sOld").textContent=pct(r.attack[3]);
+ $("legend").innerHTML=GROUPS.map(function(g,i){return '<span class="dot" style="background:'+COLORS[i]+'"></span>'+g+" 盛行率"}).join("")+'<span class="dot" style="background:#fff"></span>全人口';
+ var html="<table><tr><th>年齡層</th><th>人口</th><th>初始易感比例</th><th>累計感染率*</th><th>盛行率峰值</th></tr>";
+ GROUPS.forEach(function(g,i){var pk=Math.max.apply(null,r.rows.map(function(row){return row.prev[i]}));
+  html+="<tr><td>"+g+"</td><td>"+(POP[i]/10000)+" 萬</td><td>"+pct(r.susFrac[i])+"</td><td>"+pct(r.attack[i])+"</td><td>"+pct(pk)+"</td></tr>";});
+ $("tbl").innerHTML=html+"</table><p class='note'>*累計感染率 = 曾感染（E+I+R 扣除初始疫苗免疫者）佔該年齡層人口比例。</p>";
+ $("interp").textContent=r.Re<1?"Re = "+r.Re.toFixed(2)+" < 1：介入組合使疫情無法自我維持，感染鏈逐漸熄滅（仍會有輸入個案引起的小簇）。":
+  "Re = "+r.Re.toFixed(2)+" ≥ 1：疫情仍會擴散，總感染率 "+pct(r.totalAttack)+"，峰值於第 "+r.peakDay+" 天。比較「停課 80%」與「居家辦公 80%」在不同情境下對 Re 與 65+ 感染率的影響——瞄準接觸最密集的年齡層通常最有效率，但保護長者往往需要直接接種。";
+ draw(r);
+}
+function draw(r){
+ var cv=$("cv");if(!cv||!cv.getContext)return;var ctx;try{ctx=cv.getContext("2d")}catch(e){return}if(!ctx)return;
+ var W=cv.width,H=cv.height,L=52,R=16,T=18,B=44;ctx.clearRect(0,0,W,H);
+ var ymax=Math.max(0.02,r.peak*1.15);r.rows.forEach(function(row){row.prev.forEach(function(v){ymax=Math.max(ymax,v*1.1)})});
+ function X(t){return L+t/180*(W-L-R)}function Y(v){return T+(1-v/ymax)*(H-T-B)}
+ ctx.strokeStyle="#37315a";ctx.fillStyle="#a49ec2";ctx.font="12px sans-serif";
+ for(var f=0;f<=1.001;f+=0.25){var v=ymax*f;ctx.beginPath();ctx.moveTo(L,Y(v));ctx.lineTo(W-R,Y(v));ctx.stroke();ctx.fillText(pct(v),4,Y(v)+4)}
+ for(var t=0;t<=180;t+=30)ctx.fillText(t+"天",X(t)-10,H-22);
+ function line(get,color,width){ctx.beginPath();r.rows.forEach(function(row,i){var x=X(row.t),y=Y(get(row));i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke()}
+ for(var i=0;i<4;i++)(function(i){line(function(row){return row.prev[i]},COLORS[i],2)})(i);
+ line(function(row){return row.totalPrev},"#ffffff",2.6);
+ ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(X(r.peakDay),Y(r.peak),5,0,7);ctx.fill();
+ ctx.fillText("峰值 "+pct(r.peak)+" @"+r.peakDay+"天",Math.min(W-130,X(r.peakDay)+8),Y(r.peak)-10);
+}
+["preset","beta","lat","inf","school","wfh","mask","vax","vaxOld"].forEach(function(id){$(id).addEventListener("input",run);$(id).addEventListener("change",run)});
+run();
+window.__app={contactMatrix:contactMatrix,nextGenMatrix:nextGenMatrix,dominantEigen:dominantEigen,computeR0:computeR0,simulate:simulate,state:state,GROUPS:GROUPS,POP:POP,MATRICES:MATRICES};
+</script></body></html>
